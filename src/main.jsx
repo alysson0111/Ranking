@@ -307,6 +307,7 @@ function buildRanking(tips) {
       clvTotal: 0,
       profits: [],
       chartPoints: [],
+      periodPoints: [],
     };
 
     const profit = Number(tip.profit ?? profitForTip(tip));
@@ -315,6 +316,7 @@ function buildRanking(tips) {
     current.market = sport ? `${sport} - ${tip.market || "Bilhete"}` : tip.market || current.market;
     current.odds.push(Number(tip.odd));
     current.clvTotal += Number(tip.clv) || 0;
+    current.periodPoints.push({ placedAt: tip.placedAt, result: tip.result, profit, stake: Number(tip.stake) || 0, odd: Number(tip.odd) || 0 });
 
     if (tip.result !== "pending") {
       current.settledTips += 1;
@@ -1400,13 +1402,13 @@ function BankrollChart({ points }) {
   );
 }
 
-function TipsterDetails({ tipster, tipsterTips, onBack }) {
+function TipsterDetails({ tipster, tipsterTips, historyTips = tipsterTips, onBack }) {
   const wins = Number(tipster.wins) || 0;
   const settledTips = Number(tipster.settledTips) || 0;
   const losses = Number(tipster.losses) || 0;
   const pushes = Number(tipster.pushes) || 0;
   const pending = Math.max((Number(tipster.tips) || 0) - settledTips, 0);
-  const trend = buildTipsterTrend(tipsterTips);
+  const trend = buildTipsterTrend(historyTips);
   const bankrollSeries = buildBankrollSeries(tipsterTips);
   const maxTrend = Math.max(...trend.map((item) => Math.abs(item.profit)), 1);
 
@@ -1776,9 +1778,17 @@ function App() {
     [periodRange, tips],
   );
   const rankedTipsters = useMemo(() => {
-    if (firebaseEnabled && !isAdmin) return publicRanking;
+    if (firebaseEnabled && !isAdmin) return publicRanking.map(profile => {
+      const own = authUser?.uid === profile.id;
+      if (!periodRange && !own) return profile;
+      const source = own ? tips.filter(tip => tip.tipsterId === profile.id) : profile.periodPoints;
+      if (!source) return { ...profile, periodUnavailable: true };
+      const scoped = source.filter(tip => isInsidePeriod(tip.placedAt, periodRange)).map(tip => ({ ...tip, tipsterId: profile.id, tipsterName: profile.name, market: profile.market }));
+      const calculated = buildRanking(scoped)[0];
+      return { ...profile, ...(calculated || { tips: 0, settledTips: 0, wins: 0, losses: 0, pushes: 0, staked: 0, profit: 0, averageOdd: 0, averageStake: 0, units: 0, roi: 0, hitRate: 0, drawdown: 0, score: 0 }), chartPoints: profile.chartPoints };
+    }).sort((a, b) => b.score - a.score);
     return buildRanking(filteredTips);
-  }, [filteredTips, isAdmin, publicRanking]);
+  }, [filteredTips, isAdmin, publicRanking, periodRange, authUser, tips]);
 
   useEffect(() => {
     if (!firebaseEnabled || !isAdmin) return;
@@ -2024,6 +2034,7 @@ function App() {
           />
         ) : selectedTipster ? (
           <TipsterDetails
+            historyTips={isAdmin || authUser?.uid === selectedTipsterId ? tips.filter(tip => tip.tipsterId === selectedTipsterId) : selectedTipster.chartPoints || []}
             tipster={selectedTipster}
             tipsterTips={selectedTipsterTips}
             onBack={() => setSelectedTipsterId(null)}

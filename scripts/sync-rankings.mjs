@@ -136,6 +136,7 @@ tips.docs.forEach((item) => {
   current.tips += 1;
   current.averageOdd += Number(tip.odd) || 0;
   current.clv += Number(tip.clv) || 0;
+  current.periodPoints = [...(current.periodPoints || []), { placedAt: tip.placedAt, result: tip.result, profit, stake: Number(tip.stake) || 0, odd: Number(tip.odd) || 0 }];
 
   if (tip.result !== "pending") {
     current.settledTips += 1;
