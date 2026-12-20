@@ -979,12 +979,13 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
   const [ocrStatus, setOcrStatus] = useState("");
   const [ocrBusy, setOcrBusy] = useState(false);
   const summary = entryMode === "ocr" ? parseSummary(receiptText) : null;
+  const missingSummaryField = summary && (Number(form.odd) < 1.01 ? "odd" : Number(form.stake) <= 0 ? "valor apostado" : "");
 
   function handleChange(event) {
     const { name, value, type } = event.target;
     setForm((current) => ({
       ...current,
-      [name]: type === "number" ? Number(value) : value,
+      [name]: type === "number" && value !== "" ? Number(value) : value,
     }));
   }
 
@@ -1014,6 +1015,7 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
 
     setReceiptText("");
     setSelectedMarkets([]);
+    setForm(current => ({ ...initialTipForm, bookmaker: current.bookmaker, odd: "", stake: "" }));
     let worker;
     setReceiptImage(URL.createObjectURL(file));
     setOcrBusy(true);
@@ -1202,7 +1204,7 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
                 </div>
               ))
             ) : (
-              <p>{entryMode === "manual" ? "Preencha o confronto e o mercado." : "Envie um print para montar o bilhete."}</p>
+              <p>{entryMode === "manual" ? "Preencha o confronto e o mercado." : ocrBusy ? "Lendo bilhete..." : receiptText ? "Não foi possível identificar o bilhete. Envie a imagem original." : "Envie um print para montar o bilhete."}</p>
             )}
           </div>
 
@@ -1217,7 +1219,7 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
             </label>
             <label className="field">
               <span>Retorno potencial</span>
-              <input readOnly type="text" value={formatCurrency(potentialReturn)} />
+              <input readOnly type="text" value={missingSummaryField ? "" : formatCurrency(potentialReturn)} />
             </label>
             <label className="field">
               <span>Resultado</span>
@@ -1225,7 +1227,10 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
             </label>
           </div>
 
-          <button className="primary-button" disabled={saving || ocrBusy || (!summary && !selectedMarkets.length)} type="submit">
+          {missingSummaryField && <small role="status">
+            {missingSummaryField === "odd" ? "Informe a odd total para salvar." : "Informe o valor apostado para salvar."}
+          </small>}
+          <button className="primary-button" disabled={saving || ocrBusy || Boolean(missingSummaryField) || (!summary && !selectedMarkets.length)} type="submit">
             <Plus size={18} />
             {saving ? "Salvando..." : entryMode === "manual" ? "Salvar tip" : "Salvar bilhete"}
           </button>
