@@ -2,6 +2,7 @@ import { cert, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { withReceiptDate } from "../src/receiptSummary.js";
 
 const [, , keyPath = "service-account.json"] = process.argv;
 const serviceAccount = JSON.parse(readFileSync(resolve(keyPath), "utf8"));
@@ -120,7 +121,7 @@ users.docs.forEach((item) => {
 
 const tips = await db.collection("tips").get();
 tips.docs.forEach((item) => {
-  const tip = item.data();
+  const tip = withReceiptDate(item.data());
   const id = tip.tipsterId;
   const current =
     rankings.get(id) ||

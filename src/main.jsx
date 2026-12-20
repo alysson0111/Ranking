@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Tesseract from "tesseract.js";
-import { parseSummary, readSummaryOdd } from "./receiptSummary";
+import { parseSummary, readSummaryOdd, receiptDate, withReceiptDate } from "./receiptSummary";
 import {
   ArrowLeft,
   Lock,
@@ -1062,7 +1062,8 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
   const calculatedReturn = activeStake * ticketOdd;
   const potentialReturn = receiptReturn > 0 ? receiptReturn : calculatedReturn;
   const sport = entryMode === "manual" ? manual.sport : summary ? "" : inferSportFromSelections(selectedMarkets, receiptText);
-  const summaryTitle = summary && `Múltipla de ${summary.count} eventos`;
+  const bingo = entryMode === "ocr" && (summary || (selectedMarkets.length > 0 && selectedMarkets.every(item => item.syntheticMatch)));
+  const printedDate = entryMode === "ocr" ? receiptDate(receiptText) : null;
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -1071,8 +1072,8 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
     if (saving || ocrBusy || (!summary && ((!hasGlobalMatch && !hasReceiptMatches) || !selectedMarkets.length))) return;
     if (!Number.isFinite(ticketOdd) || ticketOdd < 1.01 || !Number.isFinite(activeStake) || activeStake <= 0) return;
 
-    const placedAt = new Date().toISOString();
-    const firstSelection = selectedMarkets[0] || { group: "Bilhete múltiplo", market: summaryTitle };
+    const placedAt = printedDate || new Date().toISOString();
+    const firstSelection = selectedMarkets[0] || { group: "Bilhete múltiplo", market: "Bingo" };
     const homeTeam = firstSelection.homeTeam || form.homeTeam.trim();
     const awayTeam = firstSelection.awayTeam || form.awayTeam.trim();
     const ticketData = {
@@ -1081,13 +1082,9 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
       stake: activeStake,
       result: "pending",
       ...(summary && { receiptSummary: { ...summary, odd: ticketOdd, stake: activeStake } }),
-      event: summaryTitle ||
-        (
-        selectedMarkets.length > 1
+      event: bingo ? "Bingo" : selectedMarkets.length > 1
           ? `Multipla de ${selectedMarkets.length} selecoes`
-          : firstSelection.syntheticMatch
-            ? "Bilhete OCR"
-            : `${homeTeam} x ${awayTeam}`),
+          : `${homeTeam} x ${awayTeam}`,
       market: selectedMarkets.length > 1 ? "Bilhete multiplo" : firstSelection.group,
       pick:
         selectedMarkets.length > 1
@@ -1187,12 +1184,13 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
 
         <aside className="ticket-summary">
           <span className="eyebrow">Bilhete</span>
-          <strong>{summaryTitle || (entryMode === "manual" ? (manual.home && manual.away ? `${manual.home} x ${manual.away}` : "Tip manual") : form.homeTeam && form.awayTeam ? `${form.homeTeam} x ${form.awayTeam}` : "Bilhete")}</strong>
+          <strong>{bingo ? "Bingo" : entryMode === "manual" ? (manual.home && manual.away ? `${manual.home} x ${manual.away}` : "Tip manual") : form.homeTeam && form.awayTeam ? `${form.homeTeam} x ${form.awayTeam}` : "Bilhete"}</strong>
+          {printedDate && <small>{formatDateTime(printedDate)}</small>}
           <small>{entryMode === "manual" ? manual.bookmaker : form.bookmaker}</small>
           {sport && <span className="sport-badge">{sport}</span>}
 
-          <div className="selected-markets">
-            {summary ? <SummaryDetails summary={summary} /> : selectedMarkets.length ? (
+          {!bingo && <div className="selected-markets">
+            {selectedMarkets.length ? (
               selectedMarkets.map((item) => (
                 <div className="selected-ticket-item" key={item.key}>
                   <span>
@@ -1206,7 +1204,7 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
             ) : (
               <p>{entryMode === "manual" ? "Preencha o confronto e o mercado." : ocrBusy ? "Lendo bilhete..." : receiptText ? "Não foi possível identificar o bilhete. Envie a imagem original." : "Envie um print para montar o bilhete."}</p>
             )}
-          </div>
+          </div>}
 
           <div className="form-grid compact-grid">
             <label className="field">
@@ -1344,7 +1342,8 @@ function buildTipsterTrend(tips) {
   tips
     .filter((tip) => tip.result !== "pending")
     .forEach((tip) => {
-      const key = new Date(tip.placedAt).toISOString().slice(0, 7);
+      const date = new Date(tip.placedAt);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
       const current = byMonth.get(key) || 0;
       byMonth.set(key, current + Number(tip.profit ?? profitForTip(tip)));
     });
@@ -1569,18 +1568,11 @@ function TipsterDetails({ tipster, tipsterTips, historyTips = tipsterTips, onBac
   );
 }
 
-function SummaryDetails({ summary }) {
-  return <div className="selected-ticket-item">
-    <span>{[summary.date, summary.id && "ID " + summary.id].filter(Boolean).join(" · ")}</span>
-    {[summary.status, summary.winnings != null && "Ganhos " + formatCurrency(summary.winnings)].filter(Boolean).join(" · ")}
-  </div>;
-}
-
 function TicketSelections({ tip }) {
-  if (tip.receiptSummary) return <div className="saved-ticket-list">
-    <strong>{tip.event}</strong>
-    <SummaryDetails summary={tip.receiptSummary} />
-  </div>;
+  if (tip.receiptSummary || tip.event === "Bilhete OCR" ||
+      (tip.ticketSelections?.length && tip.ticketSelections.every(item => item.syntheticMatch))) {
+    return <strong>Bingo</strong>;
+  }
   if (!Array.isArray(tip.ticketSelections) || !tip.ticketSelections.length) {
     return (
       <div className="saved-ticket-list">
@@ -1596,7 +1588,7 @@ function TicketSelections({ tip }) {
         <div key={selection.key || `${selection.market}-${index}`}>
           <strong>
             {selection.syntheticMatch
-              ? "Bilhete OCR"
+              ? "Bingo"
               : `${selection.homeTeam || tip.homeTeam || "Mandante"} x ${selection.awayTeam || tip.awayTeam || "Visitante"}`}
           </strong>
           <span>
@@ -1758,7 +1750,7 @@ function App() {
 
     const unsubscribe = listenToTips(
       (items) => {
-        setTips(items);
+        setTips(items.map(withReceiptDate));
         setStatus(
           items.length
             ? firebaseEnabled
@@ -1778,7 +1770,7 @@ function App() {
 
     const unsubscribe = listenToTips(
       (items) => {
-        setTips(items);
+        setTips(items.map(withReceiptDate));
         setStatus(items.length ? "Administrador vendo todos os bilhetes" : "Nenhum bilhete cadastrado ainda");
       },
       (error) => setStatus(error.message),
@@ -1793,7 +1785,7 @@ function App() {
     const unsubscribe = listenToUserTips(
       authUser.uid,
       (items) => {
-        setTips(items);
+        setTips(items.map(withReceiptDate));
         setStatus(items.length ? "Seus bilhetes sincronizados" : "Nenhum bilhete cadastrado ainda");
       },
       (error) => setStatus(error.message),

@@ -1,3 +1,21 @@
+const months = "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro".split(" ");
+
+export function receiptDate(text = "") {
+  const match = text.match(/\b(\d{1,2})(?:\s+de\s+(\p{L}+)\s+de\s+|\/(\d{1,2})\/)(\d{4})\s*(?:[aà]s|[-–,])?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\b/iu);
+  if (!match) return null;
+  const [, day, name, numericMonth, year, hour, minute, second = "00"] = match;
+  const month = name ? months.indexOf(name.toLowerCase().replace("marco", "março")) + 1 : Number(numericMonth);
+  if (!month || month > 12 || +day < 1 || +day > new Date(Date.UTC(+year, month, 0)).getUTCDate()
+      || +hour > 23 || +minute > 59 || +second > 59) return null;
+  // Os comprovantes em BRL usam o horário de Brasília.
+  return new Date(Date.UTC(+year, month - 1, +day, +hour + 3, +minute, +second)).toISOString();
+}
+
+export function withReceiptDate(tip) {
+  const placedAt = receiptDate(tip.receiptSummary?.date || "") || receiptDate(tip.receiptText || "");
+  return placedAt ? { ...tip, placedAt } : tip;
+}
+
 export function parseSummary(text) {
   const count = Number(text.match(/\b(\d+)\s*event[o0]s?\b/i)?.[1]);
   if (!count || !/BRL/i.test(text)) return null;
