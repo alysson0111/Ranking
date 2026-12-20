@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Tesseract from "tesseract.js";
+import { parseSummary, readSummaryOdd } from "./receiptSummary";
 import {
   ArrowLeft,
   Lock,
@@ -977,6 +978,7 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
   const [receiptText, setReceiptText] = useState("");
   const [ocrStatus, setOcrStatus] = useState("");
   const [ocrBusy, setOcrBusy] = useState(false);
+  const summary = entryMode === "ocr" ? parseSummary(receiptText) : null;
 
   function handleChange(event) {
     const { name, value, type } = event.target;
@@ -987,6 +989,12 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
   }
 
   function applyReceiptText(text) {
+    const parsed = parseSummary(text);
+    if (parsed) {
+      setForm(current => ({ ...initialTipForm, bookmaker: current.bookmaker, odd: parsed.odd ?? "", stake: parsed.stake ?? "" }));
+      setSelectedMarkets([]);
+      return;
+    }
     const fields = readReceiptFields(text);
 
     setForm((current) => ({
@@ -1002,27 +1010,33 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
   }
 
   async function transcribeImage(file) {
-    if (!file) return;
+    if (!file || ocrBusy) return;
 
+    setReceiptText("");
+    setSelectedMarkets([]);
+    let worker;
     setReceiptImage(URL.createObjectURL(file));
     setOcrBusy(true);
     setOcrStatus("Lendo imagem...");
 
     try {
-      const result = await Tesseract.recognize(file, "por+eng", {
+      worker = await Tesseract.createWorker("por+eng", 1, {
         logger: (message) => {
           if (message.status === "recognizing text") {
             setOcrStatus(`Transcrevendo ${Math.round((message.progress || 0) * 100)}%`);
           }
         },
       });
-      const text = result.data.text.trim();
+      const result = await worker.recognize(file);
+      const raw = result.data.text.trim();
+      const text = await readSummaryOdd(worker, file, raw).catch(() => raw);
       setReceiptText(text);
       applyReceiptText(text);
-      setOcrStatus(text ? "Texto transcrito. Confira antes de salvar." : "Não consegui ler texto nessa imagem.");
+      setOcrStatus(parseSummary(text) ? "Resumo sem confrontos. Confira a casa de apostas, a odd e o valor." : text ? "Texto transcrito. Confira antes de salvar." : "Não consegui ler texto nessa imagem.");
     } catch (error) {
       setOcrStatus(`Erro ao transcrever: ${error.message}`);
     } finally {
+      worker?.terminate();
       setOcrBusy(false);
     }
   }
@@ -1042,20 +1056,21 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
     .reduce((total, odd) => total * odd, selectedMarkets.some((item) => Number(item.odd) >= 1.01) ? 1 : Number(form.odd) || 1);
   const receiptReturn = entryMode === "manual" ? 0 : Number(form.potentialReturn);
   const ticketOdd =
-    entryMode === "manual" ? Number(manual.odd) : receiptReturn > 0 && activeStake > 0 ? receiptReturn / activeStake : parsedTicketOdd;
+    entryMode === "manual" ? Number(manual.odd) : summary ? Number(form.odd) : receiptReturn > 0 && activeStake > 0 ? receiptReturn / activeStake : parsedTicketOdd;
   const calculatedReturn = activeStake * ticketOdd;
   const potentialReturn = receiptReturn > 0 ? receiptReturn : calculatedReturn;
-  const sport = entryMode === "manual" ? manual.sport : inferSportFromSelections(selectedMarkets, receiptText);
+  const sport = entryMode === "manual" ? manual.sport : summary ? "" : inferSportFromSelections(selectedMarkets, receiptText);
+  const summaryTitle = summary && `Múltipla de ${summary.count} eventos`;
 
   async function handleSubmit(event) {
     event.preventDefault();
     const hasGlobalMatch = form.homeTeam.trim() && form.awayTeam.trim();
     const hasReceiptMatches = selectedMarkets.every((item) => item.homeTeam && item.awayTeam);
-    if ((!hasGlobalMatch && !hasReceiptMatches) || !selectedMarkets.length) return;
+    if (saving || ocrBusy || (!summary && ((!hasGlobalMatch && !hasReceiptMatches) || !selectedMarkets.length))) return;
     if (!Number.isFinite(ticketOdd) || ticketOdd < 1.01 || !Number.isFinite(activeStake) || activeStake <= 0) return;
 
     const placedAt = new Date().toISOString();
-    const firstSelection = selectedMarkets[0];
+    const firstSelection = selectedMarkets[0] || { group: "Bilhete múltiplo", market: summaryTitle };
     const homeTeam = firstSelection.homeTeam || form.homeTeam.trim();
     const awayTeam = firstSelection.awayTeam || form.awayTeam.trim();
     const ticketData = {
@@ -1063,12 +1078,14 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
       odd: ticketOdd,
       stake: activeStake,
       result: "pending",
-      event:
+      ...(summary && { receiptSummary: { ...summary, odd: ticketOdd, stake: activeStake } }),
+      event: summaryTitle ||
+        (
         selectedMarkets.length > 1
           ? `Multipla de ${selectedMarkets.length} selecoes`
           : firstSelection.syntheticMatch
             ? "Bilhete OCR"
-            : `${homeTeam} x ${awayTeam}`,
+            : `${homeTeam} x ${awayTeam}`),
       market: selectedMarkets.length > 1 ? "Bilhete multiplo" : firstSelection.group,
       pick:
         selectedMarkets.length > 1
@@ -1168,12 +1185,12 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
 
         <aside className="ticket-summary">
           <span className="eyebrow">Bilhete</span>
-          <strong>{entryMode === "manual" ? (manual.home && manual.away ? `${manual.home} x ${manual.away}` : "Tip manual") : form.homeTeam && form.awayTeam ? `${form.homeTeam} x ${form.awayTeam}` : "Bilhete"}</strong>
+          <strong>{summaryTitle || (entryMode === "manual" ? (manual.home && manual.away ? `${manual.home} x ${manual.away}` : "Tip manual") : form.homeTeam && form.awayTeam ? `${form.homeTeam} x ${form.awayTeam}` : "Bilhete")}</strong>
           <small>{entryMode === "manual" ? manual.bookmaker : form.bookmaker}</small>
           {sport && <span className="sport-badge">{sport}</span>}
 
           <div className="selected-markets">
-            {selectedMarkets.length ? (
+            {summary ? <SummaryDetails summary={summary} /> : selectedMarkets.length ? (
               selectedMarkets.map((item) => (
                 <div className="selected-ticket-item" key={item.key}>
                   <span>
@@ -1192,7 +1209,7 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
           <div className="form-grid compact-grid">
             <label className="field">
               <span>Odd total</span>
-              <input required min={1.01} readOnly={entryMode !== "manual"} step={0.01} type="number" value={entryMode === "manual" ? manual.odd : ticketOdd.toFixed(2)} onChange={(event) => setManual({ ...manual, odd: event.target.value })} />
+              <input required name="odd" min={1.01} readOnly={entryMode !== "manual" && !summary} step={summary ? 0.001 : 0.01} type="number" value={entryMode === "manual" ? manual.odd : summary ? form.odd : ticketOdd.toFixed(2)} onChange={summary ? handleChange : (event) => setManual({ ...manual, odd: event.target.value })} />
             </label>
             <label className="field">
               <span>Valor apostado</span>
@@ -1208,7 +1225,7 @@ function TipForm({ onSubmit, onCancel, saving, tips = [] }) {
             </label>
           </div>
 
-          <button className="primary-button" disabled={saving || !selectedMarkets.length} type="submit">
+          <button className="primary-button" disabled={saving || ocrBusy || (!summary && !selectedMarkets.length)} type="submit">
             <Plus size={18} />
             {saving ? "Salvando..." : entryMode === "manual" ? "Salvar tip" : "Salvar bilhete"}
           </button>
@@ -1547,7 +1564,18 @@ function TipsterDetails({ tipster, tipsterTips, historyTips = tipsterTips, onBac
   );
 }
 
+function SummaryDetails({ summary }) {
+  return <div className="selected-ticket-item">
+    <span>{[summary.date, summary.id && "ID " + summary.id].filter(Boolean).join(" · ")}</span>
+    {[summary.status, summary.winnings != null && "Ganhos " + formatCurrency(summary.winnings)].filter(Boolean).join(" · ")}
+  </div>;
+}
+
 function TicketSelections({ tip }) {
+  if (tip.receiptSummary) return <div className="saved-ticket-list">
+    <strong>{tip.event}</strong>
+    <SummaryDetails summary={tip.receiptSummary} />
+  </div>;
   if (!Array.isArray(tip.ticketSelections) || !tip.ticketSelections.length) {
     return (
       <div className="saved-ticket-list">
